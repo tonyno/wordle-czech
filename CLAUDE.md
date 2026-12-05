@@ -2,105 +2,78 @@
 
 ## Project Overview
 
-Czech Wordle clone — a word guessing game with Czech words. React SPA with Firebase backend (Firestore, Auth, Hosting, Functions).
+Czech Wordle ("Hádej slova") — daily 5-letter Czech word game, live since 2022-01-14 at hadejslova.cz
+(Firebase project `wordle-cz`), ~4,000 daily players. React SPA + Firebase (Firestore, Auth, Hosting, Functions).
+Goal now: modernize, add tests, fix top user-reported issues, then add more games under the same player (`gameType`).
+
+Claude's working notes live in `doc/claude-notes/` (audit results, backlog). Full data model: `doc/firestore-data-model.md`.
+Communicate with the user in Czech.
 
 ## Tech Stack
 
-- React 17, TypeScript 4.5, MUI v5, Tailwind CSS
-- Firebase (Firestore, Auth, Hosting, Cloud Functions)
-- Create React App (react-scripts v5)
+- React 17, TypeScript 4.5, MUI v5, Tailwind CSS, ApexCharts
+- Firebase JS SDK v9 (modular), react-firebase-hooks
+- Create React App (react-scripts 5); Functions: firebase-functions v1, Node 20, us-central1
 
 ## Commands
 
 ```bash
-# Root (React app)
-npm start          # Dev server
-npm run build      # Production build
-npm test           # Jest + React Testing Library (watch mode)
-npm run test:ci    # Jest single run (CI, no watch, --forceExit)
-
-# Firebase Functions (cd functions/)
-npm run build      # Compile TypeScript
-npm run lint       # ESLint (Google style)
-npm run dev        # Watch mode + emulator
-npm run serve      # Build + emulator
+npm ci             # node_modules are not committed
+npm start          # Dev server (non-production: legacy writes to gameResult/allResults are skipped)
+npm run build      # NOTE: uses Windows `set` syntax; on macOS sourcemaps are still generated
+npm run test:ci    # Jest single run; playerService.test.ts currently fails to load in jsdom
+cd functions && npm run build | lint | serve
 ```
+
+## Deployment (manual only)
+
+- No CI/CD: no GitHub Actions, no webhooks. Merging to `main` deploys nothing.
+- Hosting: `npm run build && firebase deploy --only hosting -m "<msg>"`.
+- Prefer targeted deploys (`--only hosting`, `--only functions`, `--only firestore:rules`).
+  `firestore.indexes.json` = exact export of production (`firebase firestore:indexes`): wildcard `*` exemptions
+  for collection groups `games` and `gameStats`. Never drop them — see doc/firestore-data-model.md (index entry limit).
+- Firestore rules live in `storage.rules` (firebase.json points Firestore rules at that file).
+- Verify what is live: compare `curl -s https://hadejslova.cz/ | grep -o 'static/js/main[^"]*'` with a local build.
 
 ## Project Structure
 
-- `src/components/` — React UI components (grid, keyboard, statistics, modals, etc.)
-- `src/lib/` — Business logic and utilities (Firebase adapter, localStorage, auth, word lists)
-- `src/constants/` — Constants and word lists
-- `functions/src/` — Firebase Cloud Functions (TypeScript)
-- `data_prepare/`, `data_calculate/` — Offline data/stats scripts
-
-## Tests
-
-Unit tests live next to the modules they test (`*.test.ts`):
-
-- `src/lib/statsCalculation.test.ts` — stats distribution logic, `buildGameId`, date/time alignment
-- `src/lib/statuses.test.ts` — guess evaluation (`getGuessStatuses`), keyboard statuses, game state detection
-- `src/lib/localStorage.test.ts` — localStorage save/load round-trips, stats accumulation, history fallback, `getMyHistoricalResultToGraphs`
-- `src/lib/words.test.ts` — word validation, `getWordIndex`, URL parameter parsing
-- `src/lib/playerService.test.ts` — token generation (format, uniqueness), `gameId` formatting
-- `src/constants/otherConstants.test.ts` — epoch alignment, CET/CEST boundary consistency
+- `src/components/` — UI (grid, keyboard, statistics, modals, settings, migrate, survey remnants)
+- `src/lib/` — logic: `syncService.ts` (init/migration/save orchestration), `playerService.ts` (Firestore CRUD),
+  `dataAdapter.ts` (word of day, global stats, legacy writes), `localStorage.ts`, `logService.ts`, `hooks/useWordleGame.ts`
+- `src/constants/` — `validGuesses.ts` (allowed guesses), `otherConstants.ts` (epoch, CET/CEST)
+- `functions/src/` — Cloud Functions; `data_prepare/`, `data_calculate/` — offline scripts (admin SDK keys gitignored)
+- Solutions are NOT in the bundle: they come from Firestore `word/{YYYY-MM-DD}`, unlocked daily at 15:00 by a function.
 
 ## Key Conventions
 
-- Czech UI, English code
-- Component files in `src/components/`, logic in `src/lib/`
-- ESLint: `react-app` preset in root, Google style in `functions/`
-- TypeScript strict mode enabled
+- Czech UI, English code; TypeScript strict; ESLint `react-app` (root), Google style (functions)
+- Unit tests next to modules (`*.test.ts`)
 - State: React state + localStorage (cache) + Firestore (source of truth)
-- Sensitive config: copy `settingsFirebase.example.ts` → `settingsFirebase.ts`, `wordlist.example.ts` → `wordlist.ts`
+- Sensitive config: `settingsFirebase.example.ts` → `settingsFirebase.ts` (gitignored). The GitHub repo is PUBLIC.
 
-## Data Model — Players Collection
+## Data Model (summary — details in doc/firestore-data-model.md)
 
-Players are identified by a 10-char alphanumeric token stored in localStorage and used as Firestore document ID.
+Player = 10-char token (A-Z0-9) in localStorage `playerToken`; knowing the token = access (rules allow get/create/update, no list).
 
 ```
-players/{token}                              # PlayerDoc
-players/{token}/games/{gameType}             # AllGamesDoc (single doc with all games in `games` map)
-players/{token}/stats/{gameType}             # PlayerStats (gameType = "wordle5")
+players/{token}                      PlayerDoc (settings, googleUid, migratedFromUserId)
+players/{token}/games/wordle5        ONE doc, map games.day{N} -> GameDoc (all games of the player)
+players/{token}/stats/wordle5        {guessesDistribution[7], gamesPlayed}
+googleUidToToken/{uid}               {token}
+logs/{token}/entries/{timestamp}     client logs (written on every app start)
+word/{YYYY-MM-DD}                    word of the day
+gameResult/day{N}/result/{auto}      one doc per finished game (legacy, but BOTH stats functions read it)
+gameStats/wordle | wordle2           one doc each: map day{N} -> StatsDay (split at day 1500); read by the client
+dailyStats/wordle5_day{N}            written by statisticsNew, not yet read by the client
+allResults/{userId}                  legacy full-history backup, rewritten on every finished game
 ```
 
-### Game storage
+- Only FINISHED games are saved to Firestore; in-progress rows stay in localStorage.
+- Game end writes: games (merge one map entry), stats (read-modify-write), gameResult (addDoc), allResults (full rewrite).
+- Watch document limits: 1 MiB and 40,000 index entries per doc. `games/wordle5` ≈ 190 B/game; index exemptions are essential.
+- `LEGACY_WRITES_ENABLED` must stay `true` until stats functions stop reading `gameResult`.
 
-All games for a player+gameType are stored in a single Firestore document (`AllGamesDoc`). The `games` field is a map keyed by `day{N}` containing `GameDoc` objects. Individual game saves use field-level merge (`{ merge: true }`) for safe concurrent writes. localStorage `actualGameState` is still written as a cache layer.
+## Cloud Functions
 
-### Key services
-
-- `src/lib/playerService.ts` — CRUD for player docs, games, stats, token generation, merge logic
-- `src/lib/syncService.ts` — Orchestrates init, migration from old localStorage/userId, dual-write (new player model + legacy collections)
-- `src/lib/PlayerContext.tsx` — React context providing `{ token, loading, refreshToken }`
-
-### Token-based identification
-
-- Token = 10-char uppercase alphanumeric (A-Z, 0-9), generated via `crypto.getRandomValues`
-- Knowing token = access (Firestore rules allow read/write by path)
-- Optional Google Auth links `googleUid` to player doc for seamless cross-device sync
-
-### GameType system
-
-- Current: `"wordle5"` — 5-letter Czech Wordle
-- Designed for future games under the same player (e.g., `"wordle6"`, `"sudoku"`)
-
-### Migration flow (existing users)
-
-1. On first visit after deploy, `initializePlayer()` detects old `userId` but no `token`
-2. Generates token, creates player doc with `migratedFromUserId`
-3. Batch-writes localStorage games to Firestore
-4. Old localStorage data preserved, old collections still receive writes (dual-write)
-
-### Dual-write strategy
-
-Every game save writes to:
-1. localStorage (cache)
-2. `players/{token}/games/` (new source of truth)
-3. `gameResult/` (legacy, for stats aggregation)
-4. `allResults/` (legacy, backward compat)
-
-### Cloud Functions
-
-- `statistics` — existing, writes to `gameStats/wordle` and `gameStats/wordle2`
-- `statisticsNew` — new, writes one doc per day to `dailyStats/wordle5_day{N}`
+`unlockNewWord` (15:00 Prague), `statistics` (18:05 → gameStats), `statisticsNew` (18:10 → dailyStats), `statisticsTest` (unused HTTPS).
+Stats functions process day N-1 and N-8.
