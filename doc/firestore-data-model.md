@@ -104,8 +104,11 @@ Dnes je den ≈ **1786** (start 14. 1. 2022). Hráč, který hraje od začátku,
   Ověřeno i v konzoli (Indexes → Automatic → Exemptions), collection scope: Ascending/Descending/Arrays vypnuto.
 - **V repozitáři** `firestore.indexes.json` = přesný export produkce (sjednoceno 2026-12-06, dřívější verze s 1 647
   výjimkami `gameStats.dayN` a soubor `.step2` odstraněny).
-- TODO ověřit v konzoli (Firestore → Indexes → Single field → Exemptions), že wildcard `*` opravdu vypíná indexy pro všechna pole
-  v daném collection group, a v `logs/` dohledat chyby "too many index entries".
+- **Empiricky ověřeno 2026-12-06** (admin SDK, testovací token `ZZTESTIDX01`, poté smazáno):
+  - 3 000 her (~730 KB) do `players/*/games/wordle5` → **OK** (výjimka `*` funguje).
+  - Stejná data do kolekce bez výjimky → `INVALID_ARGUMENT: too many index entries`.
+  - Dokument ve tvaru `allResults` (bez výjimky) se rozbije mezi **1 523 a 1 546 hrami** (test s 6 pokusy/hru;
+    reálně mají hráči méně pokusů, práh je tedy o něco výš) → u hráčů hrajících od začátku zápis `allResults` už selhává.
 
 ## Doporučené monitorování
 - Skript (admin SDK, read-only) – top N hráčů podle velikosti `games/wordle5` a `allResults/*`, velikost `gameStats/wordle2`.
