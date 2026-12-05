@@ -7,8 +7,10 @@ Feedback uživatelů zatím nezpracován (viz README).
 - [ ] **Ověřit indexové výjimky** pro `players/*/games/wordle5`. Nasazený je wildcard `games/*`; bez funkční výjimky by
       hráči hrající od začátku (~1 786 her) narazili na limit 40 000 index entries → ukládání her by selhávalo.
       Zkontrolovat konzoli + `logs/` na "Error saving game to Firestore".
-- [ ] **`allResults/{userId}`** – legacy, přepisuje celou historii při každé hře, bez indexové výjimky → u věrných hráčů
-      pravděpodobně tiše selhává. Buď přidat výjimku, nebo zápis vypnout (nikdo ho nečte).
+- [ ] **Zrušit zápis `allResults/{userId}`** – ověřeno 2026-12-06: nikdo ho nečte (TS ani Python `data_calculate/*`).
+      Čtení existovalo 2023-12 → 2026-02 (obnova podle userId v Nastavení), odstraněno v `4f96e21` při přechodu na tokeny.
+      Pozor: `LEGACY_WRITES_ENABLED` vypíná i `gameResult` (ze kterého čtou obě CF i Python skripty) → rozdělit na dva flagy.
+      Data v kolekci ponechat jako archiv.
 - [x] Sjednotit `firestore.indexes.json` s produkcí (2026-12-06).
 - [ ] `stats/wordle5` se aktualizuje read-modify-write bez transakce → použít `increment()` nebo transakci, příp. počítat z `games`.
 
